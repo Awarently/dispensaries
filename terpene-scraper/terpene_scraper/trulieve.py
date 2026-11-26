@@ -33,13 +33,36 @@ def _gql(sess, query, variables, store=None):
     return j["data"]
 
 
-def nearest_store(sess, zip_code):
-    d = _gql(sess, STORE_QUERY, {"zipCode": zip_code, "pageSize": 10, "radius": "100"})
+def _raw_stores(sess, zip_code, radius=100, page_size=10):
+    d = _gql(sess, STORE_QUERY, {"zipCode": str(zip_code), "pageSize": page_size, "radius": str(radius)})
     stores = [s for s in d["pickupstores"]["storeList"] if s.get("is_active") and s.get("state") == "FL"]
-    if not stores:
-        raise RuntimeError("No Trulieve stores returned for ZIP " + zip_code)
     stores.sort(key=lambda s: float(s.get("approximateDistance") or 1e9))
+    return stores
+
+
+def nearest_store(sess, zip_code):
+    stores = _raw_stores(sess, zip_code)
+    if not stores:
+        raise RuntimeError(f"No Trulieve stores returned for ZIP {zip_code}")
     return stores[0]
+
+
+def _location(store):
+    return f"{store['name']} - {store['address']}, {store['city']}, FL {store['zipCode']}"
+
+
+def stores(sess, zip_code, radius=50):
+    """Active FL Trulieve stores within `radius` miles of the ZIP, nearest first (Trulieve's own store API)."""
+    out = []
+    for s in _raw_stores(sess, zip_code, radius=radius, page_size=30):
+        d = _num(s.get("approximateDistance"))
+        if d is not None and d > radius:
+            continue
+        out.append({"id": f"trulieve:{s['storecode'] or s['code']}", "chain": "Trulieve",
+                    "code": s["storecode"] or s["code"], "name": s["name"],
+                    "address": f"{s['address']}, {s['city']}, FL {s['zipCode']}",
+                    "distance_mi": round(d, 1) if d is not None else None})
+    return out
 
 
 def _num(x):
@@ -49,10 +72,14 @@ def _num(x):
         return None
 
 
-def collect(sess, zip_code):
-    store = nearest_store(sess, zip_code)
-    code = store["storecode"] or store["code"]
-    location = f"{store['name']} - {store['address']}, {store['city']}, FL {store['zipCode']}"
+def collect(sess, zip_code="32162", store=None):
+    """Collect flower for one store. `store` is a dict from stores() (code + name + address);
+    if omitted, the nearest store to `zip_code` is used."""
+    if store is None:
+        raw = nearest_store(sess, zip_code)
+        code, location = raw["storecode"] or raw["code"], _location(raw)
+    else:
+        code, location = store["code"], f"{store['name']} - {store['address']}"
     crit = [{"attribute_code": "category_uid", "filter_action": "EQ", "filter_value": FLOWER_CATEGORY_UID}]
     rows, skipped, seen, page, total_pages = [], 0, set(), 1, 1
     today = date.today().isoformat()

@@ -1,0 +1,26 @@
+# VPS deploy behind Traefik. Copy .env.example to .env and fill it in, then: docker compose up -d --build
+services:
+  terpenes:
+    build: .
+    container_name: terpenes
+    restart: unless-stopped
+    environment:
+      - TERP_PASSWORD=${TERP_PASSWORD:?set TERP_PASSWORD in .env}
+      - TERP_USER=${TERP_USER:-}
+      - TERP_MAX_STORES=${TERP_MAX_STORES:-8}
+    volumes:
+      - terp-data:/data
+    networks: [proxy]
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=${TRAEFIK_NETWORK:-traefik}
+      - traefik.http.routers.terpenes.rule=Host(`${TERP_HOST:?set TERP_HOST in .env}`)
+      - traefik.http.routers.terpenes.entrypoints=${TRAEFIK_ENTRYPOINT:-websecure}
+      - traefik.http.routers.terpenes.tls.certresolver=${TRAEFIK_CERTRESOLVER:-letsencrypt}
+      - traefik.http.services.terpenes.loadbalancer.server.port=8000
+volumes:
+  terp-data:
+networks:
+  proxy:
+    external: true
+    name: ${TRAEFIK_NETWORK:-traefik}

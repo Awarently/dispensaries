@@ -9,12 +9,14 @@ from datetime import date
 
 from bs4 import BeautifulSoup
 
+from .geo import miles, zip_latlon
 from .http import RobotsDisallowed
+from .muv_stores import STORES
 
 BASE = "https://muvfl.com"
-STORE_SLUG = "lady-lake"  # nearest MUV store to ZIP 32162 (The Villages); 929 US-441 Hwy Ste 202, Lady Lake, FL 32159
-STORE_LOCATION = "Lady Lake - 929 US-441 Hwy Ste 202, Lady Lake, FL 32159"
-FLOWER_PATH = f"/locations/{STORE_SLUG}/menu/menu/flower-3485"
+STORE_SLUG = "lady-lake"  # default store: nearest MUV to ZIP 32162 (The Villages)
+FLOWER_CATEGORY = "flower-3485"  # chain-wide Sweed category id
+_BY_SLUG = {slug: (name, addr) for slug, name, addr in STORES}
 NUM = re.compile(r"(\d+(?:\.\d+)?)")
 
 
@@ -28,7 +30,27 @@ def _money(text):
     return float(m.group(1).replace(",", "")) if m else None
 
 
-def _parse_card(card, today):
+def store_location(slug):
+    name, addr = _BY_SLUG[slug]
+    return f"{name} - {addr}"
+
+
+def stores(zip_code, radius=50):
+    """MUV stores within `radius` miles of the ZIP centroid (store ZIP centroids), nearest first."""
+    origin = zip_latlon(zip_code)
+    if origin is None:
+        raise ValueError(f"Unknown ZIP {zip_code}")
+    out = []
+    for slug, name, addr in STORES:
+        ll = zip_latlon(addr[-5:])
+        d = miles(origin, ll) if ll else None
+        if d is not None and d <= radius:
+            out.append({"id": f"muv:{slug}", "chain": "MUV", "code": slug, "name": name,
+                        "address": addr, "distance_mi": round(d, 1)})
+    return sorted(out, key=lambda s: s["distance_mi"])
+
+
+def _parse_card(card, today, location):
     link = card.select_one('[data-testid="product-card-title-link"]') or card.select_one("a[href*='/flower-']")
     if not link:
         return None
@@ -66,7 +88,7 @@ def _parse_card(card, today):
         cur_p = _money(text)
     price, sale = (old_p, cur_p) if old_p and cur_p and cur_p < old_p else (cur_p, None)
     return {
-        "dispensary": "MUV", "store_location": STORE_LOCATION, "brand": brand, "product_name": name,
+        "dispensary": "MUV", "store_location": location, "brand": brand, "product_name": name,
         "subcategory": "", "strain_type": strain, "weight": weight, "price": price, "sale_price": sale,
         "thc_pct": _range_max(thc.group(1)) if thc else None,
         "terpene_pct": _range_max(terp_txt), "in_stock": True,
@@ -74,13 +96,17 @@ def _parse_card(card, today):
     }, bool(terp_txt)
 
 
-def collect(sess):
+def collect(sess, slug=STORE_SLUG):
+    if slug not in _BY_SLUG:
+        raise ValueError(f"Unknown MUV store '{slug}'")
+    location = store_location(slug)
+    flower_path = f"/locations/{slug}/menu/menu/{FLOWER_CATEGORY}"
     today = date.today().isoformat()
-    rows, skipped, notes = [], 0, []
-    r = sess.request("GET", BASE + FLOWER_PATH)
+    rows, skipped, notes = [], 0, [f"store: {location}"]
+    r = sess.request("GET", BASE + flower_path)
     soup = BeautifulSoup(r.text, "lxml")
     for card in soup.select('[data-testid="product-card"]'):
-        parsed = _parse_card(card, today)
+        parsed = _parse_card(card, today, location)
         if not parsed:
             continue
         row, has_terp = parsed
@@ -91,7 +117,7 @@ def collect(sess):
     pages = [int(m) for m in re.findall(r'aria-label="Page \d+ of (\d+)"', r.text)]
     total_pages = max(pages) if pages else 1
     if total_pages > 1:
-        nxt = f"{BASE}{FLOWER_PATH}?page=2"
+        nxt = f"{BASE}{flower_path}?page=2"
         try:
             sess.request("GET", nxt)  # refused by robots check; if the site ever relaxes robots.txt this proceeds
             notes.append("robots.txt now allows ?page=; extend muv.collect to walk pages")

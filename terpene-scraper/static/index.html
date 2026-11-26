@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Terpene finder</title>
+<style>
+  :root { --bg:#f6f7f5; --card:#fff; --ink:#1d2520; --mute:#66706a; --line:#dfe3df; --acc:#2f7d4f; --acc2:#e8f3ec; --warn:#a6461b; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:14px 18px; background:var(--ink); color:#fff; }
+  header h1 { margin:0; font-size:18px; font-weight:600; }
+  header p { margin:2px 0 0; font-size:13px; color:#b8c4bc; }
+  main { max-width:1100px; margin:0 auto; padding:14px; display:grid; gap:14px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; }
+  h2 { font-size:15px; margin:0 0 10px; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  input, select, button { font:inherit; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:#fff; color:var(--ink); }
+  input[type=text], input[type=number] { min-width:0; }
+  button { background:var(--acc); color:#fff; border-color:var(--acc); cursor:pointer; font-weight:600; }
+  button.ghost { background:#fff; color:var(--acc); }
+  button:disabled { opacity:.5; cursor:default; }
+  #zip { width:7em; } #filter { flex:1 1 220px; }
+  #stores { margin-top:10px; max-height:340px; overflow:auto; border:1px solid var(--line); border-radius:8px; }
+  .store { display:flex; gap:10px; align-items:flex-start; padding:8px 10px; border-bottom:1px solid var(--line); cursor:pointer; }
+  .store:last-child { border-bottom:0; } .store:hover { background:var(--acc2); }
+  .store input { margin-top:3px; }
+  .badge { display:inline-block; font-size:11px; font-weight:700; padding:1px 6px; border-radius:4px; margin-right:6px; }
+  .b-trulieve { background:#e3f0ff; color:#1f4f8a; } .b-muv { background:#fdebd8; color:#8a4a12; }
+  .addr { color:var(--mute); font-size:13px; } .dist { margin-left:auto; color:var(--mute); font-size:13px; white-space:nowrap; }
+  .msg { color:var(--mute); font-size:13px; margin-top:8px; } .err { color:var(--warn); }
+  #log { font:12px/1.4 ui-monospace,Consolas,monospace; background:#111; color:#cfe; padding:10px; border-radius:8px; max-height:180px; overflow:auto; white-space:pre-wrap; margin-top:10px; display:none; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { padding:7px 8px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; }
+  th { position:sticky; top:0; background:#fff; cursor:pointer; user-select:none; white-space:nowrap; font-size:13px; }
+  th.num, td.num { text-align:right; }
+  th.sorted::after { content:" ▾"; } th.sorted.asc::after { content:" ▴"; }
+  td a { color:var(--acc); text-decoration:none; } td a:hover { text-decoration:underline; }
+  .sale { color:var(--warn); font-weight:600; } .strike { text-decoration:line-through; color:var(--mute); font-size:12px; }
+  .tablewrap { overflow:auto; max-height:70vh; }
+  .oos { opacity:.55; }
+  .filters input { width:6em; } .filters input[type=checkbox] { width:auto; }
+  @media (max-width:640px) { .hide-sm { display:none; } th, td { padding:6px 5px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Terpene finder</h1>
+  <p>Florida flower menus from Trulieve and MÜV, ranked by total terpene %.</p>
+</header>
+<main>
+  <section class="card">
+    <h2>1. Find stores</h2>
+    <div class="row">
+      <input id="zip" type="text" inputmode="numeric" maxlength="5" placeholder="ZIP" value="32162">
+      <select id="radius">
+        <option value="10">10 mi</option><option value="25" selected>25 mi</option>
+        <option value="50">50 mi</option><option value="100">100 mi</option>
+      </select>
+      <button id="find">Find stores</button>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <input id="filter" type="text" placeholder="Type a dispensary, store, or city to filter">
+      <button class="ghost" id="none" type="button">Clear</button>
+    </div>
+    <div id="stores"></div>
+    <div id="storemsg" class="msg"></div>
+  </section>
+
+  <section class="card">
+    <h2>2. Run</h2>
+    <div class="row">
+      <button id="run" disabled>Run selected (0)</button>
+      <span id="status" class="msg" style="margin:0"></span>
+    </div>
+    <div id="log"></div>
+  </section>
+
+  <section class="card" id="results" style="display:none">
+    <h2>3. Results</h2>
+    <div class="row filters" style="margin-bottom:10px">
+      <label>Min terps % <input id="minTerp" type="number" step="0.1" min="0"></label>
+      <label>Min THC % <input id="minThc" type="number" step="1" min="0"></label>
+      <label><input id="inStock" type="checkbox" checked> In stock only</label>
+      <input id="q" type="text" placeholder="Search product / brand" style="flex:1 1 160px">
+      <span id="dl"></span>
+    </div>
+    <div class="tablewrap"><table id="tbl"><thead></thead><tbody></tbody></table></div>
+    <div id="count" class="msg"></div>
+  </section>
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+const store = { get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
+                set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
+let stores = [], picked = new Set(store.get("picked", [])), maxStores = 8, rows = [];
+let sortKey = "terpene_pct", sortAsc = false;
+
+$("#zip").value = store.get("zip", "32162");
+$("#radius").value = store.get("radius", "25");
+
+function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+
+async function findStores() {
+  const zip = $("#zip").value.trim(), radius = $("#radius").value;
+  store.set("zip", zip); store.set("radius", radius);
+  $("#storemsg").textContent = "Looking up stores…"; $("#find").disabled = true;
+  try {
+    const r = await fetch(`api/stores?zip=${encodeURIComponent(zip)}&radius=${radius}`);
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || r.statusText);
+    stores = j.stores; maxStores = j.max_stores;
+    const ids = new Set(stores.map(s => s.id));
+    picked = new Set([...picked].filter(id => ids.has(id)));
+    $("#storemsg").innerHTML = `${stores.length} stores within ${radius} mi.` +
+      j.errors.map(e => `<div class="err">${esc(e)}</div>`).join("");
+    drawStores();
+  } catch (e) { $("#storemsg").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+  $("#find").disabled = false;
+}
+
+function drawStores() {
+  const f = $("#filter").value.trim().toLowerCase();
+  const list = stores.filter(s => !f || `${s.chain} ${s.name} ${s.address}`.toLowerCase().includes(f));
+  $("#stores").innerHTML = list.map(s => `
+    <label class="store">
+      <input type="checkbox" data-id="${esc(s.id)}" ${picked.has(s.id) ? "checked" : ""}>
+      <div><span class="badge b-${s.chain.toLowerCase()}">${esc(s.chain === "MUV" ? "MÜV" : s.chain)}</span><b>${esc(s.name)}</b>
+        <div class="addr">${esc(s.address)}</div></div>
+      <span class="dist">${s.distance_mi ?? "?"} mi</span>
+    </label>`).join("") || `<div class="store addr">No stores match.</div>`;
+  updateRunBtn();
+}
+
+$("#stores").addEventListener("change", e => {
+  const id = e.target.dataset.id; if (!id) return;
+  if (e.target.checked) {
+    if (picked.size >= maxStores) { e.target.checked = false; alert(`Max ${maxStores} stores per run.`); return; }
+    picked.add(id);
+  } else picked.delete(id);
+  store.set("picked", [...picked]); updateRunBtn();
+});
+function updateRunBtn() { $("#run").textContent = `Run selected (${picked.size})`; $("#run").disabled = !picked.size; }
+
+$("#find").onclick = findStores;
+$("#zip").addEventListener("keydown", e => { if (e.key === "Enter") findStores(); });
+$("#filter").oninput = drawStores;
+$("#none").onclick = () => { picked.clear(); store.set("picked", []); $("#filter").value = ""; drawStores(); };
+
+async function run() {
+  const sel = stores.filter(s => picked.has(s.id))
+    .map(s => ({ chain: s.chain.toLowerCase(), code: s.code, name: s.name, address: s.address }));
+  $("#run").disabled = true; $("#log").style.display = "block"; $("#log").textContent = "";
+  $("#status").textContent = "Queued…";
+  const r = await fetch("api/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ stores: sel }) });
+  const j = await r.json();
+  if (!r.ok) { $("#status").innerHTML = `<span class="err">${esc(j.error)}</span>`; updateRunBtn(); return; }
+  location.hash = "job=" + j.id;
+  poll(j.id, 0);
+}
+$("#run").onclick = run;
+
+async function poll(id, since) {
+  const r = await fetch(`api/jobs/${id}?since=${since}`); const j = await r.json();
+  if (j.log.length) { $("#log").textContent += j.log.join("\n") + "\n"; $("#log").scrollTop = 1e9; }
+  $("#status").textContent = { queued: "Queued (another run is in progress)…", running: "Running… (1–2 s between requests)",
+    done: "Done.", empty: "Finished: no products with terpene data.", failed: "Failed." }[j.status] || j.status;
+  if (j.status === "queued" || j.status === "running") { setTimeout(() => poll(id, j.log_len), 2000); return; }
+  updateRunBtn();
+  rows = j.rows || [];
+  $("#dl").innerHTML = rows.length ? `<a href="runs/${id}/terpenes.csv">CSV</a> · <a href="runs/${id}/terpenes.xlsx">Excel</a>` : "";
+  $("#results").style.display = "block"; drawRows();
+}
+
+const COLS = [
+  ["terpene_pct", "Terps %", "num"], ["thc_pct", "THC %", "num"], ["product_name", "Product"],
+  ["brand", "Brand", "hide-sm"], ["strain_type", "Type", "hide-sm"], ["weight", "Size"],
+  ["price", "Price", "num"], ["store_location", "Store", "hide-sm"],
+];
+function drawRows() {
+  $("#tbl thead").innerHTML = "<tr>" + COLS.map(([k, t, c]) =>
+    `<th data-k="${k}" class="${c || ""} ${k === sortKey ? "sorted" + (sortAsc ? " asc" : "") : ""}">${t}</th>`).join("") + "</tr>";
+  const minT = parseFloat($("#minTerp").value) || 0, minH = parseFloat($("#minThc").value) || 0;
+  const q = $("#q").value.trim().toLowerCase(), stockOnly = $("#inStock").checked;
+  const eff = r => r.sale_price ?? r.price;
+  const list = rows.filter(r => r.terpene_pct >= minT && (r.thc_pct ?? 0) >= minH && (!stockOnly || r.in_stock) &&
+    (!q || `${r.product_name} ${r.brand}`.toLowerCase().includes(q)));
+  list.sort((a, b) => {
+    let x = sortKey === "price" ? eff(a) : a[sortKey], y = sortKey === "price" ? eff(b) : b[sortKey];
+    if (x == null) return 1; if (y == null) return -1;
+    const c = typeof x === "number" ? x - y : String(x).localeCompare(String(y));
+    return sortAsc ? c : -c;
+  });
+  $("#tbl tbody").innerHTML = list.map(r => {
+    const price = r.sale_price != null ? `<span class="sale">$${r.sale_price}</span> <span class="strike">$${r.price}</span>` : (r.price != null ? `$${r.price}` : "");
+    const st = r.store_location.split(" - ")[0];
+    return `<tr class="${r.in_stock ? "" : "oos"}">
+      <td class="num"><b>${r.terpene_pct.toFixed(2)}</b></td><td class="num">${r.thc_pct ?? ""}</td>
+      <td><a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.product_name)}</a>
+        <div class="addr">${esc(r.dispensary === "MUV" ? "MÜV" : r.dispensary)}${r.subcategory ? " · " + esc(r.subcategory) : ""}</div></td>
+      <td class="hide-sm">${esc(r.brand)}</td><td class="hide-sm">${esc(r.strain_type)}</td><td>${esc(r.weight)}</td>
+      <td class="num">${price}</td><td class="hide-sm">${esc(st)}</td></tr>`;
+  }).join("");
+  $("#count").textContent = `${list.length} of ${rows.length} products shown.`;
+}
+$("#tbl").addEventListener("click", e => {
+  const k = e.target.dataset && e.target.dataset.k; if (!k) return;
+  if (k === sortKey) sortAsc = !sortAsc; else { sortKey = k; sortAsc = !["terpene_pct", "thc_pct"].includes(k); }
+  drawRows();
+});
+["#minTerp", "#minThc", "#q"].forEach(s => $(s).oninput = drawRows);
+$("#inStock").onchange = drawRows;
+
+findStores();
+const m = location.hash.match(/job=([\w-]+)/);  // reopen a run's results (link survives page reload)
+if (m) { $("#log").style.display = "block"; poll(m[1], 0); }
+</script>
+</body>
+</html>

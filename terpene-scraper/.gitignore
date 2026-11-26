@@ -2,3 +2,6 @@ out/
 __pycache__/
 terpenes.csv
 terpenes.xlsx
+runs/
+.venv/
+.env

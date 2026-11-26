@@ -1,0 +1,7 @@
+.venv
+runs
+__pycache__
+terpenes.csv
+terpenes.xlsx
+run.log
+.env
